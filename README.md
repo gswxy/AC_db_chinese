@@ -48,7 +48,7 @@ AC_db_chinese/
 ├── locales/
 │   ├── world/                       ← 核心汉化（acore_world）
 │   │   ├── 10_locale_tables/        ← 14 张标准 *_locale 表（INSERT ON DUPLICATE，纯 zhCN）
-│   │   ├── 20_acore_string/         ← acore_string locale_zhCN 列（守卫 UPDATE，仅填空）
+│   │   ├── 20_acore_string/         ← acore_string 系统字符串（守卫 UPDATE，仅填空；新版核心自动转到 acore_string_locale）
 │   │   └── 30_main_tables/          ← game_event / areatrigger_* 主表直译（英文守卫 UPDATE）
 │   ├── auth/                        ← auth 库审计结论（无玩家可见文本，无需安装）
 │   └── modules/

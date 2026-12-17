@@ -50,6 +50,7 @@ mysql --default-character-set=utf8mb4 acore_world < locales/world/10_locale_tabl
 4. **事务**：非 TRUNCATE 语句逐文件事务包裹，失败自动回滚。
 5. **预检**：执行前确认目标库与全部目标表存在，缺表即中止并逐条列出。
 6. **白名单**：包内文件只含 INSERT / UPDATE / DELETE / SET / START TRANSACTION / COMMIT / TRUNCATE(pool)，无 DROP/ALTER/CREATE（`validate.py` 在 CI 中把关）。
+7. **新版核心**：`acore_string` 没有语种列、语种放在 `acore_string_locale` 表时，安装器把 `20_acore_string` 那份文件转成往 locale 表补 zhCN 行，已经有 zhCN 行的条目不动。
 
 ## 安装后验证
 
@@ -58,8 +59,9 @@ mysql --default-character-set=utf8mb4 acore_world < locales/world/10_locale_tabl
 SELECT Title FROM acore_world.quest_template_locale WHERE ID=1 AND locale='zhCN';
 -- 期望非空中文
 
--- 核心：系统字符串
-SELECT locale_zhCN FROM acore_world.acore_string WHERE entry=3;
+-- 核心：系统字符串（新版核心，语种在 acore_string_locale）
+SELECT content FROM acore_world.acore_string_locale WHERE entry=3 AND locale='zhCN';
+-- 老核心是：SELECT locale_zhCN FROM acore_world.acore_string WHERE entry=3;
 -- 期望 '[服务器] {}'
 
 -- Playerbot（装了扩展时）
@@ -97,6 +99,7 @@ SELECT file, applied_at FROM acore_world.ac_db_chinese_log;
 | 现象 | 原因 | 处理 |
 |---|---|---|
 | `表不存在: acore_world.xxx_locale` | 基线过老，缺新 locale 表 | 升级基线（db_assembler）或跳过对应文件 |
+| `Unknown column 'locale_zhCN'` | 拿老版 `install.py` 装了新版核心（语种已经拆到 `acore_string_locale`） | 更新本仓库后重跑 `install.py`，会自动转换 |
 | 导入报 utf8mb4_0900 错误 | 旧版仓库遗留文件 | 本版已杜绝该排序规则，确认没用旧文件 |
 | 机器人说英文 | `acore_auth.account.locale` 不是 4 | `UPDATE account SET locale=4` 后重新登录 |
 | 机器人名字还是英文 | 只装了台词没装名字池 | `--playerbots` 完整安装（names 在 characters 库） |

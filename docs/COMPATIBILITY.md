@@ -4,6 +4,7 @@
 
 | 目标 | 兼容性 | 说明 |
 |---|---|---|
+| azerothcore-wotlk `master`（`05414bd8`，2026-12） | **已验证**（全新库实装） | `acore_string` 的语种列已拆成 `acore_string_locale` 表，`install.py` 装的时候认表结构自动转换；其余 17 个文件不用动 |
 | azerothcore-wotlk `master`（`7b2cecef`，2026-10） | **已验证**（结构级） | 全部列名/主键按官方 base 逐表核对；18 张 locale 表均有核心加载代码（`ObjectMgr` 各 LoadXxxLocales） |
 | gswxy-azerothcore `master`（`61ec8581`） | **已验证**（结构级 + 生产在用） | 数据主体即该分支/其上游 2024-12-17 汉化批次与 eryuwow 生产库 |
 | eryuwow 正式服（`badd3910`） | **已验证**（数据同源） | 覆盖其 base 全部 zhCN |

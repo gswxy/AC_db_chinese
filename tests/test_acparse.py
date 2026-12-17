@@ -70,6 +70,52 @@ class TestIterValuesRows(unittest.TestCase):
         self.assertEqual(fields[li], "'zhCN'")
 
 
+class TestAcoreStringToLocale(unittest.TestCase):
+    def one(self, stmt):
+        return acparse.acore_string_to_locale("SET NAMES utf8mb4;\n" + stmt + "\n")
+
+    def test_plain(self):
+        out = self.one("UPDATE `acore_string` SET `locale_zhCN`='[服务器] {}' WHERE `entry`=3 "
+                       "AND (`locale_zhCN` IS NULL OR `locale_zhCN`='');")
+        self.assertEqual(out.split('\n')[1],
+                         "INSERT INTO `acore_string_locale` (`entry`, `locale`, `content`) "
+                         "VALUES (3, 'zhCN', '[服务器] {}') ON DUPLICATE KEY UPDATE `content`=`content`;")
+
+    def test_literal_kept_as_is(self):
+        # 反斜杠和 '' 原样带过去，不在转换里多转一道
+        for lit in (r"'它\'s'", r"'a\\b'", "'它''s'", r"'a\',;b'"):
+            out = self.one("UPDATE `acore_string` SET `locale_zhCN`=%s WHERE `entry`=7 "
+                           "AND (`locale_zhCN` IS NULL OR `locale_zhCN`='');" % lit)
+            self.assertIn("VALUES (7, 'zhCN', %s)" % lit, out)
+
+    def test_comments_and_set_names_kept(self):
+        src = "-- 头注释\nSET NAMES utf8mb4;\n" \
+              "UPDATE `acore_string` SET `locale_zhCN`='甲' WHERE `entry`=1 AND (`locale_zhCN` IS NULL OR `locale_zhCN`='');\n"
+        out = acparse.acore_string_to_locale(src)
+        self.assertTrue(out.startswith('-- 头注释\nSET NAMES utf8mb4;\nINSERT INTO'))
+        self.assertEqual(out.count('INSERT INTO'), 1)
+        self.assertNotIn('UPDATE `acore_string`', out)
+
+    def test_other_guard_rejected(self):
+        # 不是「列为空才写」的守卫不能瞎转
+        with self.assertRaises(ValueError):
+            self.one("UPDATE `acore_string` SET `locale_zhCN`='甲' WHERE `entry`=1 AND `content_default`='x';")
+        with self.assertRaises(ValueError):
+            self.one("UPDATE `acore_string` SET `locale_zhCN`='甲' WHERE `entry`=1;")
+
+    def test_nothing_to_convert(self):
+        with self.assertRaises(ValueError):
+            acparse.acore_string_to_locale("SET NAMES utf8mb4;\n")
+
+    def test_real_file(self):
+        path = os.path.join(os.path.dirname(HERE), 'locales', 'world', '20_acore_string', 'acore_string_zhCN.sql')
+        with open(path, encoding='utf-8') as f:
+            src = f.read()
+        out = acparse.acore_string_to_locale(src)
+        self.assertEqual(src.count('UPDATE `acore_string` SET'), out.count('INSERT INTO `acore_string_locale`'))
+        self.assertNotIn('UPDATE `acore_string`', out)
+
+
 class TestPlaceholder(unittest.TestCase):
     PH = __import__('re').compile(r'%(?:[A-Za-z_][A-Za-z0-9_]*)|<[^<>]+>')
 

@@ -129,3 +129,61 @@ def iter_values_rows(sql, table=None):
 def strip_comments(sql):
     """去掉 -- 注释行。"""
     return '\n'.join(l for l in sql.split('\n') if not l.strip().startswith('--'))
+
+
+def read_string_literal(s, i):
+    """从 s[i] 处读一个 '...' 字面量，返回 (字面量原文, 结束位置)。
+    反斜杠转义和 '' 都按 MySQL 的规矩走，原文不动。"""
+    n = len(s)
+    if i >= n or s[i] != "'":
+        raise ValueError('第 %d 个字符不是字符串开头' % i)
+    j = i + 1
+    while j < n:
+        c = s[j]
+        if c == '\\' and j + 1 < n:
+            j += 2
+            continue
+        if c == "'":
+            if j + 1 < n and s[j + 1] == "'":
+                j += 2
+                continue
+            return s[i:j + 1], j + 1
+        j += 1
+    raise ValueError('字符串没有结尾')
+
+
+ACORE_STRING_HEAD = "UPDATE `acore_string` SET `locale_zhCN`="
+_ACORE_STRING_WHERE = re.compile(r'\s+WHERE\s+`entry`=(\d+)\s+AND\b', re.I)
+_ACORE_STRING_GUARD = re.compile(
+    r"\s*\(\s*`locale_zhCN`\s+IS\s+NULL\s+OR\s+`locale_zhCN`\s*=\s*''\s*\)\s*;?\s*$", re.I)
+
+
+def acore_string_to_locale(sql):
+    """老写法的 acore_string 汉化（改 locale_zhCN 列）转成往 acore_string_locale 补 zhCN 行。
+
+    新版核心（2026-12 起）把 acore_string 的各语种列拆到了 acore_string_locale 表（entry, locale, content）。
+    语义不变：原来「这一列为空才写」，这里是「没有 zhCN 行才补」，已有的行不动。
+    只认「列为空才写」这一种守卫，遇到别的写法直接报错，不瞎转。
+    """
+    out, total = [], 0
+    for lineno, line in enumerate(sql.split('\n'), 1):
+        if not line.lstrip().startswith(ACORE_STRING_HEAD):
+            out.append(line)
+            continue
+        start = len(line) - len(line.lstrip()) + len(ACORE_STRING_HEAD)
+        try:
+            literal, pos = read_string_literal(line, start)
+        except ValueError as e:
+            raise ValueError('第 %d 行：%s' % (lineno, e))
+        m = _ACORE_STRING_WHERE.match(line, pos)
+        if not m:
+            raise ValueError('第 %d 行的 WHERE 看不懂：%s' % (lineno, line[:100]))
+        if not _ACORE_STRING_GUARD.match(line[m.end():]):
+            raise ValueError('第 %d 行的守卫条件不是「列为空才写」：%s' % (lineno, line[:100]))
+        out.append("INSERT INTO `acore_string_locale` (`entry`, `locale`, `content`) "
+                   "VALUES (%s, 'zhCN', %s) ON DUPLICATE KEY UPDATE `content`=`content`;"
+                   % (m.group(1), literal))
+        total += 1
+    if total == 0:
+        raise ValueError('一条都没转到，源文件不是老写法的 acore_string 汉化')
+    return '\n'.join(out)

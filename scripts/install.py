@@ -8,6 +8,8 @@
 3. 幂等：每个文件按 (文件, sha256) 记账到 <world库>.ac_db_chinese_log，重复安装自动跳过。
 4. 池化文件（TRUNCATE/范围 DELETE）应用前自动建 <表>_zhbak 备份表（仅首次）。
 5. 文件内绝无 DROP/ALTER，不触碰任何非中文列。
+6. 新版核心把 acore_string 的语种列拆成了 acore_string_locale 表，安装时认一下表结构，
+   是新结构就把那份文件转成往 locale 表补行，老核心照旧。
 
 依赖：apply 需要 pymysql（pip install pymysql）；--mysql-cli 可改用 mysql 客户端。
 dry-run / 预检无需任何依赖、无需数据库连接。
@@ -24,6 +26,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 MANIFEST = os.path.join(REPO, 'data', 'manifest.json')
 
+sys.path.insert(0, HERE)
+import acparse  # noqa: E402
+
 STMT_RE = re.compile(
     r'(?P<stmt>(?:SET|START\s+TRANSACTION|COMMIT|INSERT|UPDATE|DELETE|TRUNCATE)\b[^;]*?);',
     re.I | re.S)
@@ -37,6 +42,21 @@ def sha256_file(path):
 def load_manifest():
     with open(MANIFEST, encoding='utf-8') as f:
         return json.load(f)
+
+
+def acore_string_in_locale_table(db, world):
+    """新版核心没有 acore_string.locale_zhCN 这一列了，语种都在 acore_string_locale 表里。"""
+    rows = db.fetchall('information_schema',
+                       "SELECT column_name FROM information_schema.columns "
+                       "WHERE table_schema='%s' AND table_name='acore_string' "
+                       "AND column_name='locale_zhCN'" % world)
+    return not rows
+
+
+def table_exists(db, dbname, table):
+    return bool(db.fetchall(dbname,
+                            "SELECT table_name FROM information_schema.tables "
+                            "WHERE table_schema='%s' AND table_name='%s'" % (dbname, table)))
 
 
 def split_statements(sql_text):
@@ -187,6 +207,13 @@ def precheck(db, args, files):
                                 "WHERE table_schema='%s' AND table_name='%s'" % (real, t))
             if not found:
                 problems.append('表不存在: %s.%s' % (real, t))
+    # 新版结构下 acore_string 的汉化写进 acore_string_locale，这张表得在
+    if any(e['kind'] == 'acore_string' for e in files):
+        world = dbmap['acore_world']
+        if not table_exists(db, world, 'acore_string_locale') and \
+                acore_string_in_locale_table(db, world):
+            problems.append('表不存在: %s.acore_string_locale（核心是新版结构，'
+                            'acore_string 的汉化要写进这张表）' % world)
     return problems
 
 
@@ -227,12 +254,12 @@ def main():
         print('  [%s] %-58s %8s 行  -> %s.%s'
               % (kinds.get(e['kind'], e['kind']), e['file'], e['rows'], e['db'], e['table']))
 
-    db = DB(args)
     if not args.apply:
         print('\n这是 dry-run 预览（未连接数据库、未做任何修改）。')
         print('确认无误后加 --apply 执行；Playerbot 用户加 --playerbots。')
         return
 
+    db = DB(args)
     db.connect()
     problems = precheck(db, args, files)
     if problems:
@@ -274,6 +301,10 @@ CREATE TABLE IF NOT EXISTS `ac_db_chinese_log` (
                             'CREATE TABLE IF NOT EXISTS `%s` AS SELECT * FROM `%s`;'
                             % (bak, e['table']))
             print('  备份: %s -> %s' % (e['table'], bak))
+        note = ''
+        if e['kind'] == 'acore_string' and acore_string_in_locale_table(db, args.world):
+            sql_text = acparse.acore_string_to_locale(sql_text)
+            note = '（新版核心，已转成往 acore_string_locale 补行）'
         n = db.execute_file(real_db, sql_text)
         esc_file = e['file'].replace("'", "''")
         db.execute_file(logdb,
@@ -281,7 +312,7 @@ CREATE TABLE IF NOT EXISTS `ac_db_chinese_log` (
         db.execute_file(logdb,
                         "INSERT INTO `ac_db_chinese_log` (`file`,`sha256`,`module`,`rows`) "
                         "VALUES ('%s','%s','%s',%d);" % (esc_file, e['sha256'], e['module'], e['rows']))
-        print('  完成: %-58s %4d 条语句' % (e['file'], n))
+        print('  完成: %-58s %4d 条语句%s' % (e['file'], n, note))
     print('\n安装完成，用时 %.1f 秒。' % (time.time() - t0))
     if module == 'core':
         print('提示: 如需机器人汉化，请加 --playerbots 安装可选模块。')
